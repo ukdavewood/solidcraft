@@ -6,15 +6,17 @@
 //! scaling follow.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
-mod files;
 #[cfg(target_os = "ios")]
 mod ai;
 #[cfg(any(target_os = "ios", test))]
 mod ai_data;
+mod files;
 #[cfg(target_os = "ios")]
 mod keyboard;
 #[cfg(target_os = "ios")]
 mod picker;
+#[cfg(target_os = "ios")]
+mod scene;
 
 use solidcraft_engine::Session;
 use solidcraft_ui_egui::SolveApp;
@@ -60,6 +62,8 @@ impl eframe::App for App {
             }
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
+        #[cfg(target_os = "ios")]
+        scene::attach_if_needed();
         #[cfg(target_os = "ios")]
         self.ai.tick(&mut self.solve);
         self.solve.logic(ctx);
@@ -132,7 +136,7 @@ impl eframe::App for App {
 
 /// Where a failure is written: the simulator and device show no console, so a start that ends
 /// at once leaves its reason here (the app's tmp folder).
-fn note(text: &str) {
+pub(crate) fn note(text: &str) {
     use std::io::Write as _;
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("solidcraft-last-error.txt")) {
         let _ = writeln!(f, "{text}");
@@ -160,6 +164,8 @@ fn main() -> eframe::Result {
     }
     std::panic::set_hook(Box::new(|info| note(&format!("panic: {info}\n{}", std::backtrace::Backtrace::force_capture()))));
     note("start");
+    #[cfg(target_os = "ios")]
+    scene::register();
     let result = run();
     match &result {
         Ok(()) => note("run_native returned Ok"),
@@ -185,12 +191,8 @@ fn run() -> eframe::Result {
     if let Some(dir) = &library {
         let _ = std::fs::create_dir_all(dir);
     }
-    let options = eframe::NativeOptions {
-        depth_buffer: DEPTH_BITS,
-        wgpu_options,
-        persistence_path: library.map(|d| d.join("app.ron")),
-        ..Default::default()
-    };
+    let options =
+        eframe::NativeOptions { depth_buffer: DEPTH_BITS, wgpu_options, persistence_path: library.map(|d| d.join("app.ron")), ..Default::default() };
     eframe::run_native(
         "SolidCraft",
         options,
@@ -210,6 +212,8 @@ fn run() -> eframe::Result {
                 app.set_status(format!("sample: {e}"), true);
             }
             note("app created");
+            #[cfg(target_os = "ios")]
+            scene::attach_if_needed();
             Ok(Box::new(App {
                 solve: app,
                 files,
