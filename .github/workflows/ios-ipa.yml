@@ -1,0 +1,109 @@
+name: iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_id:
+        description: "Bundle identifier for the iOS app"
+        type: string
+        default: "io.solidcraft.ios"
+  push:
+    branches:
+      - "ipad/**"
+    paths:
+      - "apps/solidcraft-ios/**"
+      - ".github/workflows/ios-ipa.yml"
+  pull_request:
+    paths:
+      - "apps/solidcraft-ios/**"
+      - ".github/workflows/ios-ipa.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  BUNDLE_ID: ${{ github.event.inputs.bundle_id || 'io.solidcraft.ios' }}
+
+jobs:
+  build-ipa:
+    name: Build iOS IPA
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Cache Cargo dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-ios-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-ios-cargo-
+
+      - name: Run solidcraft-ios unit tests
+        run: cargo test -p solidcraft-ios
+
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      - name: Ensure Metal Toolchain is installed
+        run: |
+          if ! xcrun -f metal >/dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+
+      - name: Generate Xcode project
+        working-directory: apps/solidcraft-ios/ios-device
+        env:
+          DEVELOPMENT_TEAM: ""
+        run: xcodegen generate
+
+      - name: Build unsigned iOS app
+        working-directory: apps/solidcraft-ios/ios-device
+        run: |
+          rm -rf build/Build/Products/Release-iphoneos/solidcraft-ios.app
+          xcodebuild \
+            -project SolidCraft.xcodeproj \
+            -scheme SolidCraft \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build \
+            -skipMacroValidation \
+            -skipPackagePluginValidation \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA
+        working-directory: apps/solidcraft-ios/ios-device
+        run: |
+          rm -rf ipa-staging SolidCraft-iOS-unsigned.ipa
+          mkdir -p ipa-staging/Payload
+          cp -R build/Build/Products/Release-iphoneos/solidcraft-ios.app ipa-staging/Payload/
+          cd ipa-staging
+          zip -qry ../SolidCraft-iOS-unsigned.ipa Payload
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SolidCraft-iOS-unsigned
+          path: apps/solidcraft-ios/ios-device/SolidCraft-iOS-unsigned.ipa
+          if-no-files-found: error
